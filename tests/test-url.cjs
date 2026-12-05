@@ -1,0 +1,23 @@
+const assert = require('node:assert/strict');
+require('../site/url-game.js');
+require('../site/python-cart.js');
+const {parseGame,fetchGame}=globalThis.py16URLGame;
+(async()=>{
+ const base='https://owner.github.io/py16-web-player/?embed=1';
+ const g=parseGame('games/pong.p16',base);
+ assert.equal(g.url.href,'https://owner.github.io/py16-web-player/games/pong.p16');
+ assert.equal(parseGame('https://other.example/game.pdf',base).limit,64*1024*1024);
+ assert.equal(parseGame('games/a%20b.py',base).name,'a b.py');
+ assert.equal(parseGame('games/pong.p16','http://192.168.1.3:8000/').url.origin,'http://192.168.1.3:8000');
+ for(const v of ['javascript:evil.py','data:text/plain,x.py','https://user:pass@host/a.py','http://other.example/a.py','games/a.zip','games/a%2Fb.py','']) assert.throws(()=>parseGame(v,base));
+ let opts;
+ const result=await fetchGame(g,async(url,o)=>{opts=o;return new Response('abc');});
+ assert.equal(new TextDecoder().decode(result),'abc');assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');
+ await assert.rejects(()=>fetchGame(g,async()=>new Response('no',{status:404})),/HTTP 404/);
+ await assert.rejects(()=>fetchGame({...g,limit:2},async()=>new Response('abc')),/size limit/);
+ await assert.rejects(()=>fetchGame({...g,limit:2},async()=>new Response('x',{headers:{'content-length':'3'}})),/size limit/);
+ const source='import py16\ndef update(): pass\ndef draw(): pass\n';
+ const cart=JSON.parse(new TextDecoder().decode(py16WrapPython(new TextEncoder().encode(source))));assert.equal(cart.code,source);assert.equal(Buffer.from(cart.sheet,'base64').length,65536);
+ const {selectCart}=await import('../site/pdf-cart.mjs');const raw=new TextEncoder().encode(JSON.stringify(cart));assert.deepEqual(selectCart({'cart.p16':{content:raw}}),raw);assert.throws(()=>selectCart({}));
+ console.log('URL, fetch, safety limits, Python wrap and PDF attachment selection passed.');
+})().catch(e=>{console.error(e);process.exit(1);});
