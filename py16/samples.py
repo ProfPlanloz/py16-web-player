@@ -24,7 +24,6 @@ import os
 import io
 import base64
 import struct
-import wave
 import pygame
 
 from . import state

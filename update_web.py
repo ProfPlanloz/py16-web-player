@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-FILES = ('index.html', 'app.js', 'style.css', 'url-game.js', 'pdf-cart.mjs', 'python-cart.js', 'games/pong.p16')
+FILES = ('index.html', 'app.js', 'style.css', 'url-game.js', 'player-config.js', 'pdf-cart.mjs', 'python-cart.js', 'games/pong.p16')
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
