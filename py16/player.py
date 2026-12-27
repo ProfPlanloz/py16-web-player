@@ -1,15 +1,25 @@
 """Game-only runtime. No BIOS, editors, PDF, or recording imports."""
 import asyncio
 import base64
+import io
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import sys
 import time
 import traceback
+import zipfile
 import pygame
 from . import state, core, cart, cart_runtime, tracker, samples, controller, graphics, particles
 
-MAX_CART = 8 * 1024 * 1024
+MAX_CART = 32 * 1024 * 1024
+MAX_ZIP = 64 * 1024 * 1024
+MAX_ZIP_FILES = 5000
+MAX_ZIP_UNPACKED = 256 * 1024 * 1024
 CART_DIR = Path('/tmp/py16-player')
+ZIP_DIR = CART_DIR / 'zip-game'
+_zip_path = None  # import path added for the running ZIP game
 
 def compile_cart(code, path):
     import py16
@@ -26,7 +36,7 @@ def compile_cart(code, path):
 
 def validate_cart(raw):
     if len(raw) > MAX_CART:
-        raise ValueError('Datei ist größer als 8 MiB.')
+        raise ValueError('Datei ist größer als 32 MiB.')
     obj = json.loads(raw)
     if not isinstance(obj, dict) or not isinstance(obj.get('code'), str) or not obj['code'].strip():
         raise ValueError('Kein ausführbarer PY-16 Cartridge-Code gefunden.')
@@ -46,7 +56,91 @@ def validate_cart(raw):
     return obj
 
 
+def find_start(names, wanted=''):
+    """Start file of a ZIP game: explicit choice, else the shallowest clear candidate."""
+    if wanted:
+        wanted = wanted.replace('\\', '/').strip('/')
+        hits = [n for n in names if n == wanted or n.endswith('/' + wanted)]
+        if not hits:
+            raise ValueError('Startdatei nicht im ZIP gefunden: ' + wanted)
+        return min(hits, key=lambda n: (n.count('/'), n))
+    games = [n for n in names if n.lower().endswith(('.py', '.p16')) and not n.rsplit('/', 1)[-1].startswith(('_', '.'))]
+    if not games:
+        raise ValueError('Das ZIP enthält keine .py- oder .p16-Startdatei.')
+    depth = min(n.count('/') for n in games)
+    top = sorted(n for n in games if n.count('/') == depth)
+    if len(top) > 1:
+        top = [n for n in top if n.lower().endswith('.p16') or n.rsplit('/', 1)[-1].lower() == 'main.py'] or top
+    if len(top) > 1:
+        raise ValueError('Mehrere mögliche Startdateien im ZIP: ' + ', '.join(top[:6]))
+    return top[0]
+
+
+def unpack_zip(raw, wanted=''):
+    """Extract a multi-file game into the in-memory file system. Returns its start file."""
+    if len(raw) > MAX_ZIP:
+        raise ValueError('ZIP ist größer als 64 MiB.')
+    shutil.rmtree(ZIP_DIR, ignore_errors=True)
+    ZIP_DIR.mkdir(parents=True)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        infos = [i for i in archive.infolist() if not i.is_dir()]
+        if len(infos) > MAX_ZIP_FILES or sum(i.file_size for i in infos) > MAX_ZIP_UNPACKED:
+            raise ValueError('ZIP enthält zu viele oder zu große Dateien.')
+        names = []
+        for info in infos:
+            parts = PurePosixPath(info.filename.replace('\\', '/')).parts
+            if not parts or parts[0] == '/' or '..' in parts or '\x00' in info.filename:
+                raise ValueError('Ungültiger Pfad im ZIP: ' + info.filename)
+            if parts[0] == '__MACOSX' or '__pycache__' in parts:
+                continue
+            target = ZIP_DIR.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.read(info))
+            names.append('/'.join(parts))
+    return ZIP_DIR / find_start(names, wanted)
+
+
+def enter_zip(path):
+    """Let a ZIP game import its own modules and open files relative to its start file."""
+    global _zip_path
+    _zip_path = str(path.parent)
+    sys.path.insert(0, _zip_path)
+    os.chdir(_zip_path)
+
+
+def leave_zip():
+    global _zip_path
+    if _zip_path is None:
+        return
+    if _zip_path in sys.path:
+        sys.path.remove(_zip_path)
+    _zip_path = None
+    os.chdir('/')
+    root = str(ZIP_DIR) + '/'
+    for key, module in list(sys.modules.items()):
+        if str(getattr(module, '__file__', None) or '').startswith(root):
+            del sys.modules[key]
+
+
+def start_game(name, raw, wanted=''):
+    if name.lower().endswith('.zip'):
+        path = unpack_zip(raw, wanted)
+        enter_zip(path)
+        if path.suffix.lower() == '.py':
+            compile_cart(path.read_text(encoding='utf-8-sig'), path)
+            return
+        validate_cart(path.read_bytes())
+    else:
+        path = CART_DIR / name
+        path.write_bytes(raw)
+    cart_runtime.run_cart(str(path))
+    cart_runtime.process_pending_actions()
+    if state.cart_load_error:
+        raise RuntimeError(state.cart_load_error['msg'])
+
+
 def reset_game():
+    leave_zip()
     if state.sound_enabled:
         pygame.mixer.stop()
         pygame.mixer.music.stop()
@@ -155,30 +249,26 @@ async def run_player(bridge):
                 try:
                     if action == 'import':
                         name = str(cmd['name']).replace('\\', '/').rsplit('/', 1)[-1]
-                        if not name.lower().endswith('.p16') or len(name) > 160 or '\x00' in name:
-                            raise ValueError('Ungültiger .p16-Dateiname.')
+                        if not name.lower().endswith(('.p16', '.zip')) or len(name) > 160 or '\x00' in name:
+                            raise ValueError('Ungültiger Dateiname (.p16 oder .zip).')
                         raw = base64.b64decode(cmd['data'], validate=True)
-                        validate_cart(raw)
-                        candidate = (name, raw)
+                        if name.lower().endswith('.p16'):
+                            validate_cart(raw)
+                        candidate = (name, raw, str(cmd.get('start') or ''))
                     elif action == 'demo':
-                        candidate = ('Pong', None)
+                        candidate = ('Pong', None, '')
                     else:
                         if current is None:
                             raise ValueError('Noch kein Spiel geladen.')
                         candidate = current
                     reset_game()
                     playing = False
-                    name, raw = candidate
+                    name, raw, wanted = candidate
                     if raw is None:
                         path = Path(__file__).with_name('pong.py')
                         compile_cart(path.read_text(encoding='utf-8'), path)
                     else:
-                        path = CART_DIR / name
-                        path.write_bytes(raw)
-                        cart_runtime.run_cart(str(path))
-                        cart_runtime.process_pending_actions()
-                        if state.cart_load_error:
-                            raise RuntimeError(state.cart_load_error['msg'])
+                        start_game(name, raw, wanted)
                     current = candidate
                     playing = True
                     bridge.game(True, name)

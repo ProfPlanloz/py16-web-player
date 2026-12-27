@@ -2,7 +2,7 @@
 // Local PDF.js is preferred; direct version-pinned CDN modules are a fallback.
 const VERSION='4.10.38';
 const CDN=`https://cdn.jsdelivr.net/npm/pdfjs-dist@${VERSION}/build/`;
-const MAX=8*1024*1024;
+const MAX=32*1024*1024;
 let library;
 async function loadLibrary(){
  if(!library){library=(async()=>{
@@ -25,7 +25,7 @@ export function selectCart(attachments){
  if(!picked)throw new Error('No embedded .p16 cartridge found in the PDF.');
  const raw=picked[1]?.content;
  if(!(raw instanceof Uint8Array)||!raw.length)throw new Error('Cartridge attachment is empty or unreadable.');
- if(raw.length>MAX)throw new Error('Embedded cartridge exceeds 8 MiB.');
+ if(raw.length>MAX)throw new Error('Embedded cartridge exceeds 32 MiB.');
  // The complete schema and Python code are validated in the existing player.
  try{const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));if(!parsed||typeof parsed.code!=='string'||typeof parsed.sheet!=='string')throw new Error('invalid');}
  catch(e){throw new Error('PDF attachment is not a valid PY-16 cartridge.');}

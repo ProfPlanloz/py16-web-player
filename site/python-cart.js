@@ -2,10 +2,10 @@
  * No Python code is executed here; the existing player runs init/update/draw. */
 (function(root){
  'use strict';
- const MAX=8*1024*1024;
+ const MAX=32*1024*1024;
  function wrapPython(bytes){
   if(!(bytes instanceof Uint8Array)||!bytes.length)throw new Error('The Python file is empty.');
-  if(bytes.length>MAX)throw new Error('Python file exceeds 8 MiB.');
+  if(bytes.length>MAX)throw new Error('Python file exceeds 32 MiB.');
   let code;
   try{code=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch(e){throw new Error('Save Python files as UTF-8.');}
   if(!code.trim())throw new Error('The Python file contains no code.');
@@ -15,7 +15,7 @@
    map:Array.from({length:128},()=>Array(128).fill(0)),
    map_layers:[null,null,null],flags:Array(1024).fill(0),code,meta:{}};
   const raw=new TextEncoder().encode(JSON.stringify(cart));
-  if(raw.length>MAX)throw new Error('The generated cartridge exceeds 8 MiB.');
+  if(raw.length>MAX)throw new Error('The generated cartridge exceeds 32 MiB.');
   return raw;
  }
  root.py16WrapPython=wrapPython;

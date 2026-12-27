@@ -1,14 +1,14 @@
 /* URL loading for a static, embeddable player. No execution here. */
 (function(root){
  'use strict';
- const MAX=8*1024*1024, PDF_MAX=64*1024*1024;
+ const MAX=32*1024*1024, BIG_MAX=64*1024*1024; // BIG_MAX: PDF and ZIP
  function parseGame(value,base){
   if(!value)throw new Error('Missing game URL.');
   const page=new URL(base), url=new URL(value,page);
   if(url.username||url.password||!(url.protocol==='https:'||(url.protocol==='http:'&&url.origin===page.origin)))throw new Error('Use an HTTPS game URL, or a relative URL on this server.');
   let name;try{name=decodeURIComponent(url.pathname.split('/').pop());}catch(e){throw new Error('Invalid game filename.');}
-  if(!/\.(py|pdf|p16)$/i.test(name)||/[\\/\x00-\x1f\x7f]/.test(name)||name.length>156)throw new Error('Game URL must end in a valid .py, .pdf or .p16 filename.');
-  url.hash='';return {url,name,limit:/\.pdf$/i.test(name)?PDF_MAX:MAX};
+  if(!/\.(py|pdf|p16|zip)$/i.test(name)||/[\\/\x00-\x1f\x7f]/.test(name)||name.length>156)throw new Error('Game URL must end in a valid .py, .pdf, .p16 or .zip filename.');
+  url.hash='';return {url,name,limit:/\.(pdf|zip)$/i.test(name)?BIG_MAX:MAX};
  }
  async function fetchGame(game,fetcher=root.fetch.bind(root)){
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),45000);
